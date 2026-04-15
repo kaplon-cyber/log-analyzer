@@ -402,7 +402,6 @@
 
       // CSV zawiera wyłącznie uzgodnione kolumny
       const exportRows = filteredRows.map((row) => ({
-        'data i czas': row.timestamp ?? '',
         'nazwa_szkolenia': row.training_name ?? '',
         'project_id': row.project_id ?? '',
         'client_name': row.client_name ?? '',
@@ -410,7 +409,8 @@
         'contact_full_name': row.contact_full_name ?? '',
         'contact_phone': row.contact_phone ?? '',
         'contact_phone2': row.contact_phone2 ?? '',
-        'contact_email': row.contact_email ?? ''
+        'contact_email': row.contact_email ?? '',
+        'data i czas': row.timestamp ?? ''
       }));
 
       const csv = toCSV(exportRows);

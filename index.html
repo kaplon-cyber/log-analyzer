@@ -1,0 +1,905 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Parser logów formularza</title>
+  <style>
+    :root {
+      --muted: #94a3b8;
+      --text: #e5e7eb;
+      --accent: #22c55e;
+      --border: #1f2937;
+    }
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: linear-gradient(180deg, #0b1220 0%, #111827 100%);
+      color: var(--text);
+    }
+
+    .wrap {
+      width: 100%;
+      max-width: none;
+      margin: 0;
+      padding: 16px;
+    }
+
+    .card {
+      background: rgba(17, 24, 39, 0.9);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    h1 { margin: 0 0 12px; font-size: 24px; }
+
+    .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    input[type="file"], button, input[type="text"], select {
+      background: #0b1220;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    button { cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+
+    .muted { color: var(--muted); font-size: 14px; }
+    .stats {
+      margin-top: 10px;
+      font-size: 14px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .table-wrap {
+      overflow: auto;
+      max-height: 650px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 1600px;
+    }
+
+    th, td {
+      border-bottom: 1px solid #1f2937;
+      padding: 8px 10px;
+      text-align: left;
+      font-size: 13px;
+      vertical-align: top;
+    }
+
+    th {
+      position: sticky;
+      top: 0;
+      background: #0b1220;
+      z-index: 1;
+      white-space: nowrap;
+    }
+
+    .ok { color: #4ade80; }
+    .small { font-size: 12px; color: var(--muted); }
+
+    a.req-link {
+      color: #60a5fa;
+      text-decoration: none;
+      font-weight: 600;
+    }
+    a.req-link:hover { text-decoration: underline; }
+
+    .session-cell {
+      vertical-align: middle !important;
+      text-align: center !important;
+    }
+
+    .session-badge {
+      display: inline-block;
+      padding: 4px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+      color: #fff;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 11px;
+      line-height: 1;
+      padding: 5px 8px;
+      border-radius: 999px;
+      font-weight: 700;
+      letter-spacing: .2px;
+    }
+    .pill-yes { background: rgba(34, 197, 94, 0.2); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.4); }
+    .pill-no  { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
+
+    .pager {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>Parser logów formularza → tabela</h1>
+      <div class="row">
+        <input id="fileInput" type="file" multiple accept=".txt,.log,.json,.ndjson,.jsonl" />
+        <input id="searchInput" type="text" placeholder="Filtruj (np. email, nazwa klienta, nazwisko...)" />
+        <button id="clearSearchBtn">Wyczyść filtr</button>
+        <button id="parseBtn">Parsuj pliki</button>
+        <button id="csvBtn">Eksport CSV</button>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <label class="muted">ZAPISZ kliknięty:
+          <select id="zapiszFilter">
+            <option value="ALL" selected>Wszystkie</option>
+            <option value="TAK">TAK</option>
+            <option value="NIE">NIE</option>
+          </select>
+        </label>
+        <label class="muted">Sukces:
+          <select id="successFilter">
+            <option value="ALL" selected>Wszystkie</option>
+            <option value="TAK">TAK</option>
+            <option value="NIE">NIE</option>
+          </select>
+        </label>
+        <label class="muted">Tryb listy:
+          <select id="scenarioFilter">
+            <option value="ALL" selected>Wszystkie rekordy</option>
+            <option value="CLICKED_NOT_SENT">Tylko Session: było pre-validation, nie było success</option>
+            <option value="MULTI_SESSION">Tylko multi Session</option>
+          </select>
+        </label>
+        <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+          <label class="muted">Od:
+            <input id="timestampFrom" type="datetime-local" />
+          </label>
+          <label class="muted">Do:
+            <input id="timestampTo" type="datetime-local" />
+          </label>
+          <button id="clearDateFilterBtn">Wyczyść zakres dat</button>
+        </div>
+      </div>
+      <div id="stats" class="stats">
+        <span id="statsSummary">Brak danych.</span>
+        <span class="muted">Możesz dodać wiele plików naraz. Kolumna „Sukces” pokazuje, czy wysyłka formularza zakończyła się powodzeniem.</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="pager">
+        <label for="pageSizeSelect" class="muted">Rekordów na stronę:</label>
+        <select id="pageSizeSelect">
+          <option value="10">10</option>
+          <option value="20">20</option>
+          <option value="30">30</option>
+          <option value="50">50</option>
+          <option value="ALL" selected>Wszystkie</option>
+        </select>
+
+        <button id="prevPageBtn">← Poprzednia</button>
+        <button id="nextPageBtn">Następna →</button>
+        <span id="pageInfo" class="muted">Strona 0 / 0</span>
+      </div>
+    </div>
+
+    <div class="card table-wrap">
+      <table id="resultTable">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th id="timestampHeader" style="cursor:pointer;">Timestamp ↑</th>
+            <th id="sessionHeader" style="cursor:pointer;">Session</th>
+            <th>ZAPISZ kliknięty</th>
+            <th>Sukces</th>
+            <th>nazwa_szkolenia</th>
+            <th>request_id</th>
+            <th>project_id</th>
+            <th>client_name</th>
+            <th>email</th>
+            <th>contact_full_name</th>
+            <th>contact_phone</th>
+            <th>contact_phone2</th>
+            <th>contact_email</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <div id="emptyInfo" class="small" style="padding: 10px;">Wczytaj pliki i kliknij „Parsuj pliki”.</div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById('fileInput');
+    const parseBtn = document.getElementById('parseBtn');
+    const clearSearchBtn = document.getElementById('clearSearchBtn');
+    const csvBtn = document.getElementById('csvBtn');
+    const searchInput = document.getElementById('searchInput');
+    const sessionHeader = document.getElementById('sessionHeader');
+    const timestampHeader = document.getElementById('timestampHeader');
+    const zapiszFilter = document.getElementById('zapiszFilter');
+    const successFilter = document.getElementById('successFilter');
+    const scenarioFilter = document.getElementById('scenarioFilter');
+    const timestampFrom = document.getElementById('timestampFrom');
+    const timestampTo = document.getElementById('timestampTo');
+    const clearDateFilterBtn = document.getElementById('clearDateFilterBtn');
+
+    const pageSizeSelect = document.getElementById('pageSizeSelect');
+    const prevPageBtn = document.getElementById('prevPageBtn');
+    const nextPageBtn = document.getElementById('nextPageBtn');
+    const pageInfo = document.getElementById('pageInfo');
+
+    const tbody = document.querySelector('#resultTable tbody');
+    const statsSummary = document.getElementById('statsSummary');
+    const emptyInfo = document.getElementById('emptyInfo');
+
+    let rows = [];
+    let filteredRows = [];
+    let currentPage = 1;
+    let pageSize = pageSizeSelect.value === 'ALL' ? 'ALL' : Number(pageSizeSelect.value);
+
+    // sortMode: 'off' | 'asc' | 'desc'
+    let sortSessionMode = 'off';
+    let sortTimestampMode = 'asc';
+
+    function sessionColor(session) {
+      let hash = 0;
+      for (let i = 0; i < session.length; i++) {
+        hash = (hash * 31 + session.charCodeAt(i)) >>> 0;
+      }
+      const hue = hash % 360;
+      return `hsl(${hue} 65% 45%)`;
+    }
+
+    function extractTrainingName(url) {
+      if (!url) return '';
+      try {
+        const parsed = new URL(url);
+        const parts = parsed.pathname.split('/').filter(Boolean);
+        // Oczekiwany format: /szkolenia/{kategoria}/{slug}/{project_id}/zapisz-sie...
+        if (parts[0] === 'szkolenia' && parts.length >= 3) {
+          return parts[2] || '';
+        }
+        return '';
+      } catch {
+        return '';
+      }
+    }
+
+    parseBtn.addEventListener('click', async () => {
+      const files = Array.from(fileInput.files || []);
+      if (!files.length) {
+        alert('Najpierw wybierz co najmniej 1 plik.');
+        return;
+      }
+
+      rows = [];
+      let globalIndex = 1;
+
+      for (const file of files) {
+        const text = await file.text();
+        const parsed = parseLogText(text);
+
+        for (const r of parsed) {
+          r.index = globalIndex++;
+          r.source_file = file.name;
+          rows.push(r);
+        }
+      }
+
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+
+    searchInput.addEventListener('input', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+
+    sessionHeader.addEventListener('click', () => {
+      // Session: off -> asc -> desc -> asc ...
+      sortSessionMode = (sortSessionMode === 'off' || sortSessionMode === 'desc') ? 'asc' : 'desc';
+      // Session sort kasuje sortowanie po Timestamp
+      sortTimestampMode = 'off';
+
+      updateSortIndicators();
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    timestampHeader.addEventListener('click', () => {
+      sortTimestampMode = sortTimestampMode === 'desc' ? 'asc' : 'desc';
+      // Timestamp sort kasuje sortowanie po Session
+      sortSessionMode = 'off';
+      updateSortIndicators();
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    zapiszFilter.addEventListener('change', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    successFilter.addEventListener('change', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    scenarioFilter.addEventListener('change', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    timestampFrom.addEventListener('change', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    timestampTo.addEventListener('change', () => {
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+    clearDateFilterBtn.addEventListener('click', () => {
+      timestampFrom.value = '';
+      timestampTo.value = '';
+      currentPage = 1;
+      applyFilterAndSort();
+    });
+
+    pageSizeSelect.addEventListener('change', () => {
+      pageSize = pageSizeSelect.value === 'ALL' ? 'ALL' : Number(pageSizeSelect.value);
+      currentPage = 1;
+      renderCurrentPage();
+    });
+
+    prevPageBtn.addEventListener('click', () => {
+      const totalPages = getTotalPages();
+      if (currentPage > 1) {
+        currentPage--;
+        renderCurrentPage();
+      }
+    });
+
+    nextPageBtn.addEventListener('click', () => {
+      const totalPages = getTotalPages();
+      if (currentPage < totalPages) {
+        currentPage++;
+        renderCurrentPage();
+      }
+    });
+
+    csvBtn.addEventListener('click', () => {
+      if (!filteredRows.length) {
+        alert('Brak danych do eksportu.');
+        return;
+      }
+
+      // CSV zawiera wyłącznie uzgodnione kolumny
+      const exportRows = filteredRows.map((row) => ({
+        'data i czas': row.timestamp ?? '',
+        'nazwa_szkolenia': row.training_name ?? '',
+        'project_id': row.project_id ?? '',
+        'client_name': row.client_name ?? '',
+        'email': row.email ?? '',
+        'contact_full_name': row.contact_full_name ?? '',
+        'contact_phone': row.contact_phone ?? '',
+        'contact_phone2': row.contact_phone2 ?? '',
+        'contact_email': row.contact_email ?? ''
+      }));
+
+      const csv = toCSV(exportRows);
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'parsed_forms.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    function updateSortIndicators() {
+      sessionHeader.textContent =
+        sortSessionMode === 'off' ? 'Session' :
+        sortSessionMode === 'asc' ? 'Session ↑' : 'Session ↓';
+      timestampHeader.textContent =
+        sortTimestampMode === 'off' ? 'Timestamp' :
+        sortTimestampMode === 'asc' ? 'Timestamp ↑' : 'Timestamp ↓';
+    }
+
+    function parseTimestamp(ts) {
+      if (!ts) return NaN;
+      // "YYYY-MM-DD HH:mm:ss" -> "YYYY-MM-DDTHH:mm:ss"
+      return new Date(ts.replace(' ', 'T')).getTime();
+    }
+
+    function applySessionQuickFilter(sessionValue) {
+      searchInput.value = sessionValue || '';
+
+      // reset pozostałych filtrów
+      zapiszFilter.value = 'ALL';
+      successFilter.value = 'ALL';
+      scenarioFilter.value = 'ALL';
+      timestampFrom.value = '';
+      timestampTo.value = '';
+
+      currentPage = 1;
+      applyFilterAndSort();
+    }
+
+    updateSortIndicators();
+
+    function applyFilterAndSort() {
+      const q = searchInput.value.trim().toLowerCase();
+      let data = [...rows];
+      const fromMs = timestampFrom.value ? new Date(timestampFrom.value).getTime() : null;
+      const toMs = timestampTo.value ? new Date(timestampTo.value).getTime() : null;
+      const zapiszValue = zapiszFilter.value;
+      const successValue = successFilter.value;
+      const scenarioValue = scenarioFilter.value;
+
+      if (q) {
+        data = data.filter(r =>
+          Object.values(r).some(v => String(v ?? '').toLowerCase().includes(q))
+        );
+      }
+      if (fromMs !== null || toMs !== null) {
+        data = data.filter((r) => {
+          const t = parseTimestamp(r.timestamp);
+          if (Number.isNaN(t)) return false;
+          if (fromMs !== null && t < fromMs) return false;
+          if (toMs !== null && t > toMs) return false;
+          return true;
+        });
+      }
+      if (zapiszValue !== 'ALL') {
+        data = data.filter((r) => String(r.zapisz_clicked || '').toUpperCase() === zapiszValue);
+      }
+      if (successValue !== 'ALL') {
+        data = data.filter((r) => (r.success ? 'TAK' : 'NIE') === successValue);
+      }
+      if (scenarioValue === 'CLICKED_NOT_SENT') {
+        const sessionFlags = new Map();
+        for (const row of rows) {
+          const sid = String(row.session || '');
+          if (!sid) continue;
+          if (!sessionFlags.has(sid)) {
+            sessionFlags.set(sid, { hasPreValidation: false, hasSuccess: false });
+          }
+          const flags = sessionFlags.get(sid);
+          if (String(row.zapisz_clicked || '').toUpperCase() === 'TAK') {
+            flags.hasPreValidation = true;
+          }
+          if (row.success === true) {
+            flags.hasSuccess = true;
+          }
+        }
+
+        const targetSessions = new Set(
+          Array.from(sessionFlags.entries())
+            .filter(([, f]) => f.hasPreValidation && !f.hasSuccess)
+            .map(([sid]) => sid)
+        );
+
+        data = data.filter((r) => targetSessions.has(String(r.session || '')));
+      } else if (scenarioValue === 'MULTI_SESSION') {
+        const sessionCounts = new Map();
+        for (const row of data) {
+          const sid = String(row.session || '');
+          if (!sid) continue;
+          sessionCounts.set(sid, (sessionCounts.get(sid) || 0) + 1);
+        }
+        data = data.filter((r) => {
+          const sid = String(r.session || '');
+          return sid && (sessionCounts.get(sid) || 0) > 1;
+        });
+      }
+
+      if (sortSessionMode !== 'off' || sortTimestampMode !== 'off') {
+        data.sort((a, b) => {
+          if (sortSessionMode !== 'off') {
+            const sa = String(a.session || '').toLowerCase();
+            const sb = String(b.session || '').toLowerCase();
+            if (sa < sb) return sortSessionMode === 'asc' ? -1 : 1;
+            if (sa > sb) return sortSessionMode === 'asc' ? 1 : -1;
+          }
+
+          if (sortTimestampMode !== 'off') {
+            const ta = parseTimestamp(a.timestamp);
+            const tb = parseTimestamp(b.timestamp);
+            if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+              return sortTimestampMode === 'asc' ? ta - tb : tb - ta;
+            }
+          }
+
+          const ta = parseTimestamp(a.timestamp);
+          const tb = parseTimestamp(b.timestamp);
+          if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) return ta - tb;
+
+          return (a.index ?? 0) - (b.index ?? 0);
+        });
+      }
+
+      filteredRows = data;
+      renderCurrentPage();
+    }
+
+    function getTotalPages() {
+      const effectivePageSize = pageSize === 'ALL' ? Math.max(filteredRows.length, 1) : pageSize;
+      return Math.max(1, Math.ceil(filteredRows.length / effectivePageSize));
+    }
+
+    function renderCurrentPage() {
+      const totalPages = getTotalPages();
+
+      if (currentPage > totalPages) currentPage = totalPages;
+      if (currentPage < 1) currentPage = 1;
+
+      const effectivePageSize = pageSize === 'ALL' ? Math.max(filteredRows.length, 1) : pageSize;
+      const start = (currentPage - 1) * effectivePageSize;
+      const end = start + effectivePageSize;
+      const pageRows = filteredRows.slice(start, end);
+
+      renderTable(pageRows);
+
+      pageInfo.textContent = `Strona ${filteredRows.length ? currentPage : 0} / ${filteredRows.length ? totalPages : 0}`;
+      prevPageBtn.disabled = currentPage <= 1 || !filteredRows.length;
+      nextPageBtn.disabled = currentPage >= totalPages || !filteredRows.length;
+
+      updateStats(rows.length, filteredRows.length);
+    }
+
+    function parseLogText(text) {
+      const lines = text.split(/\r?\n/);
+      const out = [];
+
+      // kolejka wpisów "kliknięto ZAPISZ" czekających na success per session
+      const pendingBySession = new Map();
+
+      const preRe =
+        /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([^\]]+)\]\[-\]\[([^\]]+)\]\[info\]\[form_log\] Form submitted - pre-validation data \[url: (.+?)\]: (.+)$/;
+
+      const successRe =
+        /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([^\]]+)\]\[-\]\[([^\]]+)\]\[info\]\[form_log\] Form submitted successfully, request_id=(\d+)/;
+      const openedRe =
+        /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([^\]]+)\]\[-\]\[([^\]]+)\]\[info\]\[form_log\] Form opened \[url: (.+?)\]$/;
+
+      // dowolna linia form_log (żeby pokazać też zdarzenia bez kliknięcia ZAPISZ)
+      const genericFormLogRe =
+        /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[([^\]]+)\]\[-\]\[([^\]]+)\]\[info\]\[form_log\] (.+)$/;
+
+      for (const line of lines) {
+        const pre = line.match(preRe);
+        if (pre) {
+          const [, timestamp, ip, session, url, jsonPart] = pre;
+
+          let parsed = null;
+          try {
+            parsed = JSON.parse(jsonPart);
+          } catch {
+            parsed = null;
+          }
+
+          const req = parsed?.Requests || {};
+          const c = parsed?.Clients || {};
+          const contact = Array.isArray(parsed?.Contacts) ? (parsed.Contacts[0] || {}) : {};
+          const fullName = [contact.name, contact.last_name].filter(Boolean).join(' ').trim();
+
+          const row = {
+            index: 0,
+            timestamp,
+            session,
+            zapisz_clicked: 'TAK',
+            success: false,
+            request_id: '',
+            form_url: url,
+            training_name: extractTrainingName(url),
+            project_id: req.project_id ?? '',
+            client_name: c.name ?? '',
+            email: c.email ?? '',
+            contact_full_name: fullName,
+            contact_phone: contact.phone ?? '',
+            contact_phone2: contact.phone2 ?? '',
+            contact_email: contact.email ?? ''
+          };
+
+          out.push(row);
+
+          if (!pendingBySession.has(session)) pendingBySession.set(session, []);
+          pendingBySession.get(session).push(row);
+
+          continue;
+        }
+
+        const succ = line.match(successRe);
+        if (succ) {
+          const [, timestamp, ip, session, requestId] = succ;
+          let matchedPreValidation = false;
+
+          // 1) zaznaczamy najstarszy oczekujący wpis pre-validation dla tej session
+          const queue = pendingBySession.get(session);
+          if (queue && queue.length) {
+            const target = queue.shift();
+            target.success = true;
+            target.request_id = requestId;
+            matchedPreValidation = true;
+          }
+
+          // 2) jeśli nie ma sparowanego pre-validation, pokazujemy ten event osobno
+          if (!matchedPreValidation) {
+            out.push({
+              index: 0,
+              timestamp,
+              session,
+              zapisz_clicked: 'NIE',
+              success: true,
+              request_id: requestId,
+              form_url: '',
+              training_name: '',
+              project_id: '',
+              client_name: '',
+              email: '',
+              contact_full_name: '',
+              contact_phone: '',
+              contact_phone2: '',
+              contact_email: ''
+            });
+          }
+
+          continue;
+        }
+
+        const opened = line.match(openedRe);
+        if (opened) {
+          const [, timestamp, ip, session, url] = opened;
+          out.push({
+            index: 0,
+            timestamp,
+            session,
+            zapisz_clicked: 'NIE',
+            success: false,
+            request_id: '',
+            form_url: url,
+            training_name: extractTrainingName(url),
+            project_id: '',
+            client_name: '',
+            email: '',
+            contact_full_name: '',
+            contact_phone: '',
+            contact_phone2: '',
+            contact_email: ''
+          });
+          continue;
+        }
+
+        // inne eventy form_log (jeśli występują) - też pokazujemy, jako bez kliknięcia ZAPISZ
+        const generic = line.match(genericFormLogRe);
+        if (generic) {
+          const [, timestamp, ip, session, action] = generic;
+
+          // pomijamy już obsłużone typy
+          if (
+            action.startsWith('Form submitted - pre-validation data') ||
+            action.startsWith('Form submitted successfully')
+          ) {
+            continue;
+          }
+
+          out.push({
+            index: 0,
+            timestamp,
+            session,
+            zapisz_clicked: 'NIE',
+            success: false,
+            request_id: '',
+            form_url: '',
+            training_name: '',
+            project_id: '',
+            client_name: '',
+            email: '',
+            contact_full_name: '',
+            contact_phone: '',
+            contact_phone2: '',
+            contact_email: ''
+          });
+        }
+      }
+
+      return out;
+    }
+
+    // map: startowy indeks grupy -> długość grupy
+    // grupowanie sąsiadujących wierszy z tym samym session (w obrębie strony)
+    function buildSessionRowspans(data) {
+      const map = new Map();
+      let i = 0;
+
+      while (i < data.length) {
+        const current = data[i].session ?? '';
+        let j = i + 1;
+
+        while (j < data.length && (data[j].session ?? '') === current) {
+          j++;
+        }
+
+        map.set(i, j - i);
+        i = j;
+      }
+
+      return map;
+    }
+
+    function renderTable(data) {
+      tbody.innerHTML = '';
+
+      if (!data.length) {
+        emptyInfo.style.display = 'block';
+        emptyInfo.textContent = 'Brak rekordów do wyświetlenia.';
+        return;
+      }
+      emptyInfo.style.display = 'none';
+
+      const columns = [
+        'index',
+        'timestamp',
+        'session',
+        'zapisz_clicked',
+        'success_label',
+        'training_name',
+        'request_id',
+        'project_id',
+        'client_name',
+        'email',
+        'contact_full_name',
+        'contact_phone',
+        'contact_phone2',
+        'contact_email'
+      ];
+
+      const sessionRowspans = buildSessionRowspans(data);
+      const frag = document.createDocumentFragment();
+
+      for (let rowIndex = 0; rowIndex < data.length; rowIndex++) {
+        const row = data[rowIndex];
+        const tr = document.createElement('tr');
+
+        for (const col of columns) {
+          if (col === 'session' && !sessionRowspans.has(rowIndex)) {
+            continue;
+          }
+
+          const td = document.createElement('td');
+
+          if (col === 'session') {
+            td.classList.add('session-cell');
+
+            const span = document.createElement('span');
+            span.className = 'session-badge';
+            span.style.backgroundColor = sessionColor(String(row.session || ''));
+            span.textContent = row.session ?? '';
+            span.title = 'Kliknij, aby filtrować po tej Session';
+            span.addEventListener('click', () => applySessionQuickFilter(String(row.session || '')));
+            td.appendChild(span);
+
+            const rowspan = sessionRowspans.get(rowIndex) || 1;
+            if (rowspan > 1) td.rowSpan = rowspan;
+
+          } else if (col === 'zapisz_clicked') {
+            const pill = document.createElement('span');
+            const isYes = String(row.zapisz_clicked).toUpperCase() === 'TAK';
+            pill.className = `pill ${isYes ? 'pill-yes' : 'pill-no'}`;
+            pill.textContent = isYes ? 'TAK' : 'NIE';
+            td.appendChild(pill);
+          } else if (col === 'success_label') {
+            const pill = document.createElement('span');
+            const isSuccess = row.success === true;
+            pill.className = `pill ${isSuccess ? 'pill-yes' : 'pill-no'}`;
+            pill.textContent = isSuccess ? 'TAK' : 'NIE';
+            td.appendChild(pill);
+
+          } else if (col === 'training_name') {
+            const slug = String(row.training_name || '').trim();
+            const formUrl = String(row.form_url || '').trim();
+            if (slug && formUrl) {
+              const a = document.createElement('a');
+              a.href = formUrl;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.className = 'req-link';
+              a.textContent = slug;
+              td.appendChild(a);
+            } else if (slug) {
+              td.textContent = slug;
+            } else {
+              td.textContent = '';
+            }
+          } else if (col === 'request_id') {
+            const reqId = row.request_id || '(brak)';
+            if (row.form_url) {
+              const a = document.createElement('a');
+              a.href = row.form_url;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.className = 'req-link';
+              a.textContent = reqId;
+              td.appendChild(a);
+            } else {
+              td.textContent = reqId;
+            }
+
+          } else {
+            td.textContent = row[col] ?? '';
+          }
+
+          tr.appendChild(td);
+        }
+
+        frag.appendChild(tr);
+      }
+
+      tbody.appendChild(frag);
+    }
+
+    function updateStats(total, shown) {
+      const totalPages = shown ? Math.ceil(shown / pageSize) : 0;
+      const successCount = filteredRows.filter(r => r.success).length;
+      const clickYesCount = filteredRows.filter(r => r.zapisz_clicked === 'TAK').length;
+      const sessionFlags = new Map();
+      for (const row of filteredRows) {
+        const sid = String(row.session || '');
+        if (!sid) continue;
+        if (!sessionFlags.has(sid)) {
+          sessionFlags.set(sid, { hasPreValidation: false, hasSuccess: false });
+        }
+        const flags = sessionFlags.get(sid);
+        if (String(row.zapisz_clicked || '').toUpperCase() === 'TAK') flags.hasPreValidation = true;
+        if (row.success === true) flags.hasSuccess = true;
+      }
+      const clickedNotSentCount = Array.from(sessionFlags.values()).filter(f => f.hasPreValidation && !f.hasSuccess).length;
+
+      statsSummary.innerHTML =
+        `Rekordy: <span class="ok">${shown}</span> / ${total}` +
+        ` | Kliknięto ZAPISZ: ${clickYesCount}` +
+        ` | Kliknięto ZAPISZ, ale nie wysłano: ${clickedNotSentCount}` +
+        ` | Sukces wysyłki: <span class="ok">${successCount}</span>` +
+        ` | Stron: ${totalPages}` +
+        ` | Na stronę: ${pageSize}`;
+    }
+
+    function toCSV(data) {
+      const headers = Object.keys(data[0]);
+      const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const lines = [
+        headers.join(','),
+        ...data.map(row => headers.map(h => esc(row[h])).join(','))
+      ];
+      return lines.join('\n');
+    }
+  </script>
+</body>
+</html>
